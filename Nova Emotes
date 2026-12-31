@@ -6,7 +6,6 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
-local SoundService = game:GetService("SoundService")
 local CoreGui = game:GetService("CoreGui")
 
 local player = Players.LocalPlayer
@@ -35,11 +34,6 @@ for _, parent in ipairs({ guiParent, CoreGui }) do
 	if old then pcall(function() old:Destroy() end) end
 	local oldIntro = parent:FindFirstChild("EmoteHub_IntroOverlay")
 	if oldIntro then pcall(function() oldIntro:Destroy() end) end
-end
-for _, obj in ipairs(SoundService:GetChildren()) do
-	if obj:IsA("Sound") and obj.Name == "EmoteHub_IntroAudio" then
-		pcall(function() obj:Stop(); obj:Destroy() end)
-	end
 end
 
 local screenGui = Instance.new("ScreenGui")
@@ -84,23 +78,6 @@ local introConstraint = Instance.new("UITextSizeConstraint")
 introConstraint.MaxTextSize = 34
 introConstraint.MinTextSize = 14
 introConstraint.Parent = introLabel
-
--- Audio de la intro: inicia en 0:00 con el fondo negro y baja a volumen 0 al cerrar
-local INTRO_SOUND_ID = "rbxasset://909a0129576381d1703882f472b6e342/7JAwXCFYFGA.mp3"
-local INTRO_SOUND_VOLUME = 0.85
-local INTRO_FADE_OUT_SEC = 1.2
-
-local introSound = Instance.new("Sound")
-introSound.Name = "EmoteHub_IntroAudio"
-introSound.SoundId = INTRO_SOUND_ID
-introSound.Volume = INTRO_SOUND_VOLUME
-introSound.Looped = true
-introSound.TimePosition = 0
-introSound.Parent = SoundService
-
-pcall(function()
-	introSound:Play()
-end)
 
 -- Estilo unificado: menús, tarjetas y botones negros translúcidos + 2 líneas blancas rodando lento en el borde
 local BTN_BG = Color3.fromRGB(10, 10, 14)
@@ -1691,26 +1668,16 @@ task.spawn(function()
 	typeAndEraseMessage("FELIZ AÑO NUEVO", 1.0, ":)", 1.4)
 	typeAndEraseMessage("PURO MRZ", 2.5, nil, nil)
 
-	local fadeBg = TweenService:Create(introBg, TweenInfo.new(INTRO_FADE_OUT_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	local fadeBg = TweenService:Create(introBg, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		BackgroundTransparency = 1,
 	})
-	local fadeTxt = TweenService:Create(introLabel, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	local fadeTxt = TweenService:Create(introLabel, TweenInfo.new(0.30, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		TextTransparency = 1,
 	})
-	local fadeAudio = TweenService:Create(introSound, TweenInfo.new(INTRO_FADE_OUT_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Volume = 0,
-	})
-
 	fadeBg:Play()
 	fadeTxt:Play()
-	fadeAudio:Play()
 	fadeBg.Completed:Wait()
 
-	pcall(function()
-		fadeAudio:Cancel()
-		introSound:Stop()
-		introSound:Destroy()
-	end)
 	pcall(function() introGui:Destroy() end)
 	setHubOpen(true)
 end)

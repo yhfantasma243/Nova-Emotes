@@ -1,0 +1,1793 @@
+-- Nova Emotes Floating Hub + Configuraciones + Historial + Emotes Guardados (Persistente)
+local Players = game:GetService("Players")
+local AvatarEditorService = game:GetService("AvatarEditorService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+
+local function getGuiParent()
+	local ok1, res1 = pcall(function()
+		return gethui and gethui()
+	end)
+	if ok1 and typeof(res1) == "Instance" then
+		return res1
+	end
+	local ok2 = pcall(function()
+		local t = Instance.new("Frame")
+		t.Parent = CoreGui
+		t:Destroy()
+	end)
+	if ok2 then
+		return CoreGui
+	end
+	return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 5) or CoreGui
+end
+
+local guiParent = getGuiParent()
+for _, parent in ipairs({ guiParent, CoreGui }) do
+	local old = parent:FindFirstChild("EmoteHub_ConfigUI")
+	if old then pcall(function() old:Destroy() end) end
+	local oldIntro = parent:FindFirstChild("EmoteHub_IntroOverlay")
+	if oldIntro then pcall(function() oldIntro:Destroy() end) end
+end
+for _, obj in ipairs(SoundService:GetChildren()) do
+	if obj:IsA("Sound") and obj.Name == "EmoteHub_IntroAudio" then
+		pcall(function() obj:Stop(); obj:Destroy() end)
+	end
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "EmoteHub_ConfigUI"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 99999
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = guiParent
+
+-- Pantalla negra inicial a pantalla completa con efecto máquina de escribir + borrado con "|"
+local introGui = Instance.new("ScreenGui")
+introGui.Name = "EmoteHub_IntroOverlay"
+introGui.ResetOnSpawn = false
+introGui.IgnoreGuiInset = true
+introGui.DisplayOrder = 100000
+introGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+introGui.Parent = guiParent
+
+local introBg = Instance.new("Frame")
+introBg.Size = UDim2.fromScale(1, 1)
+introBg.Position = UDim2.fromScale(0, 0)
+introBg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+introBg.BackgroundTransparency = 0
+introBg.BorderSizePixel = 0
+introBg.ZIndex = 1
+introBg.Parent = introGui
+
+local introLabel = Instance.new("TextLabel")
+introLabel.Size = UDim2.new(0.92, 0, 0.25, 0)
+introLabel.Position = UDim2.fromScale(0.5, 0.5)
+introLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+introLabel.BackgroundTransparency = 1
+introLabel.Text = "|"
+introLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+introLabel.TextScaled = true
+introLabel.Font = Enum.Font.GothamBold
+introLabel.ZIndex = 2
+introLabel.Parent = introBg
+
+local introConstraint = Instance.new("UITextSizeConstraint")
+introConstraint.MaxTextSize = 34
+introConstraint.MinTextSize = 14
+introConstraint.Parent = introLabel
+
+-- Audio de la intro: inicia en 0:00 con el fondo negro y baja a volumen 0 al cerrar
+local INTRO_SOUND_ID = "rbxasset://909a0129576381d1703882f472b6e342/7JAwXCFYFGA.mp3"
+local INTRO_SOUND_VOLUME = 0.85
+local INTRO_FADE_OUT_SEC = 1.2
+
+local introSound = Instance.new("Sound")
+introSound.Name = "EmoteHub_IntroAudio"
+introSound.SoundId = INTRO_SOUND_ID
+introSound.Volume = INTRO_SOUND_VOLUME
+introSound.Looped = true
+introSound.TimePosition = 0
+introSound.Parent = SoundService
+
+pcall(function()
+	introSound:Play()
+end)
+
+-- Estilo unificado: menús, tarjetas y botones negros translúcidos + 2 líneas blancas rodando lento en el borde
+local BTN_BG = Color3.fromRGB(10, 10, 14)
+local BTN_TRANSPARENCY = 0.08
+local animatedGradients: { UIGradient } = {}
+
+local function applyDualWhiteOrbitBorder(target: GuiObject, thickness: number?, cornerRadius: UDim?)
+	if cornerRadius then
+		local corner = target:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+		corner.CornerRadius = cornerRadius
+		corner.Parent = target
+	end
+
+	local stroke = target:FindFirstChild("DualWhiteStroke") :: UIStroke?
+	if not stroke then
+		stroke = Instance.new("UIStroke")
+		stroke.Name = "DualWhiteStroke"
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = target
+	end
+	stroke.Thickness = thickness or 1.4
+	stroke.Color = Color3.fromRGB(255, 255, 255)
+
+	local grad = stroke:FindFirstChildOfClass("UIGradient") or Instance.new("UIGradient")
+	grad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0.00, 1.00),
+		NumberSequenceKeypoint.new(0.32, 1.00),
+		NumberSequenceKeypoint.new(0.42, 0.00),
+		NumberSequenceKeypoint.new(0.58, 0.00),
+		NumberSequenceKeypoint.new(0.68, 1.00),
+		NumberSequenceKeypoint.new(1.00, 1.00),
+	})
+	grad.Parent = stroke
+	if not table.find(animatedGradients, grad) then
+		table.insert(animatedGradients, grad)
+	end
+	return stroke, grad
+end
+
+local function styleBlackButton(btn: TextButton, opts: {
+	textColor: Color3?,
+	transparency: number?,
+	thickness: number?,
+	cornerRadius: UDim?,
+	tint: Color3?,
+}?)
+	opts = opts or {}
+	btn.BackgroundColor3 = opts.tint or BTN_BG
+	btn.BackgroundTransparency = opts.transparency or BTN_TRANSPARENCY
+	btn.TextColor3 = opts.textColor or Color3.fromRGB(255, 255, 255)
+	applyDualWhiteOrbitBorder(btn, opts.thickness or 1.25, opts.cornerRadius)
+end
+
+local orbitAngle = 0
+local ORBIT_SPEED_DEG_PER_SEC = 48
+RunService.RenderStepped:Connect(function(dt)
+	orbitAngle = (orbitAngle + dt * ORBIT_SPEED_DEG_PER_SEC) % 360
+	for i = #animatedGradients, 1, -1 do
+		local g = animatedGradients[i]
+		if g and g.Parent then
+			g.Rotation = orbitAngle
+		else
+			table.remove(animatedGradients, i)
+		end
+	end
+end)
+
+-- Configuraciones normales (por defecto)
+local DEFAULT_CFG = {
+	stopOnMove = false,
+	loopEmote = true,
+	freezePose = false,
+	speed = 1.0,
+	timePos = 0.0,
+	weight = 1.0,
+	fadeIn = 0.12,
+	fadeOut = 0.12,
+	stopOthers = false,
+	highPriority = true,
+}
+
+local cfg = {
+	stopOnMove = DEFAULT_CFG.stopOnMove,
+	loopEmote = DEFAULT_CFG.loopEmote,
+	freezePose = DEFAULT_CFG.freezePose,
+	speed = DEFAULT_CFG.speed,
+	timePos = DEFAULT_CFG.timePos,
+	weight = DEFAULT_CFG.weight,
+	fadeIn = DEFAULT_CFG.fadeIn,
+	fadeOut = DEFAULT_CFG.fadeOut,
+	stopOthers = DEFAULT_CFG.stopOthers,
+	highPriority = DEFAULT_CFG.highPriority,
+}
+
+local MAIN_W = 388
+local CFG_W = 176
+local PANEL_H = 306
+local GAP_W = 7
+
+local uiScale = Instance.new("UIScale")
+uiScale.Parent = screenGui
+local function updateScale()
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(844, 390)
+	local totalW = MAIN_W + CFG_W + GAP_W + 14
+	uiScale.Scale = math.clamp(math.min((vp.X * 0.96) / totalW, (vp.Y * 0.92) / (PANEL_H + 14), 1.02), 0.45, 1.02)
+end
+updateScale()
+if workspace.CurrentCamera then
+	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+end
+
+-- Historial, guardados (persistentes), caché de precios y modo de vista
+local SAVE_FILE = "NovaEmotes_Saved.json"
+local history = {}
+local savedEmotes = {}
+local savedSet: { [number]: boolean } = {}
+local priceCache: { [number]: string } = {}
+local priceFetching: { [number]: boolean } = {}
+local viewMode: "catalog" | "history" | "saved" = "catalog"
+local renderCurrent: (() -> ())? = nil
+local recordHistory: ((number, string?, string?) -> ())? = nil
+
+local function formatRobux(rawPrice: any): string?
+	if type(rawPrice) == "number" then
+		return "R$ " .. tostring(math.floor(rawPrice))
+	end
+	if type(rawPrice) == "string" and rawPrice ~= "" then
+		if string.find(rawPrice, "R$", 1, true) then
+			return rawPrice
+		end
+		local num = tonumber(rawPrice)
+		if num then
+			return "R$ " .. tostring(math.floor(num))
+		end
+		return "R$ " .. rawPrice
+	end
+	return nil
+end
+
+local function rebuildSavedSet()
+	table.clear(savedSet)
+	for _, it in ipairs(savedEmotes) do
+		local id = tonumber(it.Id)
+		if id then
+			savedSet[id] = true
+		end
+	end
+end
+
+local function saveSavedEmotesToDisk()
+	local payload = {}
+	for _, it in ipairs(savedEmotes) do
+		local id = tonumber(it.Id)
+		if id then
+			table.insert(payload, {
+				Id = id,
+				Name = tostring(it.Name or ("Emote " .. id)),
+				Price = it.Price,
+			})
+		end
+	end
+	local okJson, encoded = pcall(function()
+		return HttpService:JSONEncode(payload)
+	end)
+	if not okJson or not encoded then return end
+
+	pcall(function()
+		if type(writefile) == "function" then
+			writefile(SAVE_FILE, encoded)
+		end
+	end)
+	pcall(function()
+		local env = (type(getgenv) == "function" and getgenv()) or shared
+		if env then
+			env.NovaEmotes_Saved = payload
+		end
+	end)
+end
+
+local function loadSavedEmotesFromDisk()
+	local decoded = nil
+	pcall(function()
+		if type(isfile) == "function" and type(readfile) == "function" and isfile(SAVE_FILE) then
+			local raw = readfile(SAVE_FILE)
+			if type(raw) == "string" and raw ~= "" then
+				local parsed = HttpService:JSONDecode(raw)
+				if type(parsed) == "table" then
+					decoded = parsed
+				end
+			end
+		end
+	end)
+	if not decoded then
+		pcall(function()
+			local env = (type(getgenv) == "function" and getgenv()) or shared
+			if env and type(env.NovaEmotes_Saved) == "table" then
+				decoded = env.NovaEmotes_Saved
+			end
+		end)
+	end
+
+	table.clear(savedEmotes)
+	if type(decoded) == "table" then
+		local seen = {}
+		for _, it in ipairs(decoded) do
+			local id = tonumber(it.Id or it.AssetId)
+			if id and not seen[id] then
+				seen[id] = true
+				local formattedPrice = formatRobux(it.Price)
+				if formattedPrice then
+					priceCache[id] = formattedPrice
+				end
+				table.insert(savedEmotes, {
+					Id = id,
+					Name = tostring(it.Name or ("Emote " .. id)),
+					Price = formattedPrice,
+				})
+			end
+		end
+	end
+	rebuildSavedSet()
+end
+
+loadSavedEmotesFromDisk()
+
+local function isEmoteSaved(assetId: number): boolean
+	return savedSet[assetId] == true
+end
+
+local function toggleSaveEmote(assetId: number, emoteName: string?, emotePrice: string?)
+	if savedSet[assetId] then
+		for i = #savedEmotes, 1, -1 do
+			if tonumber(savedEmotes[i].Id) == assetId then
+				table.remove(savedEmotes, i)
+			end
+		end
+		savedSet[assetId] = nil
+	else
+		local resolvedName = emoteName
+		local resolvedPrice = emotePrice or priceCache[assetId]
+		if not resolvedName or resolvedName == "" then
+			for _, it in ipairs(history) do
+				if it.Id == assetId then resolvedName = it.Name; resolvedPrice = resolvedPrice or it.Price; break end
+			end
+		end
+		if not resolvedName or resolvedName == "" then
+			resolvedName = "Emote " .. tostring(assetId)
+		end
+		table.insert(savedEmotes, 1, {
+			Id = assetId,
+			Name = resolvedName,
+			Price = resolvedPrice,
+		})
+		savedSet[assetId] = true
+	end
+	saveSavedEmotesToDisk()
+	if renderCurrent then
+		renderCurrent()
+	end
+end
+
+local function fetchPriceAsync(assetId: number, itemRef: { [string]: any }?)
+	if priceCache[assetId] then
+		if itemRef then itemRef.Price = priceCache[assetId] end
+		return
+	end
+	if priceFetching[assetId] then return end
+	priceFetching[assetId] = true
+
+	task.spawn(function()
+		local resolved = "R$ --"
+		local ok, info = pcall(function()
+			return MarketplaceService:GetProductInfoAsync(assetId, Enum.InfoType.Asset)
+		end)
+		if ok and info then
+			if info.IsForSale == false and (not info.PriceInRobux or info.PriceInRobux == 0) then
+				resolved = "R$ 0"
+			elseif type(info.PriceInRobux) == "number" then
+				resolved = "R$ " .. tostring(info.PriceInRobux)
+			end
+		end
+		priceCache[assetId] = resolved
+		priceFetching[assetId] = nil
+		if itemRef then itemRef.Price = resolved end
+		if renderCurrent then
+			renderCurrent()
+		end
+	end)
+end
+
+-- Reproducción y control en vivo
+local activeTrack: AnimationTrack? = nil
+local activeId: number? = nil
+local activeBtn: TextButton? = nil
+local activeEmoteConn: RBXScriptConnection? = nil
+local moveConns: { RBXScriptConnection } = {}
+local enforceConn: RBXScriptConnection? = nil
+local isDraggingSlider = false
+local syncTimeSlider: ((number, number) -> ())? = nil
+local toggleSetters: { [string]: (boolean) -> () } = {}
+local sliderSetters: { [string]: (number) -> () } = {}
+
+local function getEffectiveSpeed()
+	return cfg.freezePose and 0 or cfg.speed
+end
+
+local function getAnimator()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return nil, nil end
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+	return hum, animator
+end
+
+local function clearMoveListeners()
+	for _, c in ipairs(moveConns) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(moveConns)
+end
+
+local function resetActiveBtn()
+	if activeBtn and activeBtn.Parent then
+		activeBtn.Text = "Usar"
+		styleBlackButton(activeBtn, {
+			textColor = Color3.fromRGB(255, 255, 255),
+			tint = Color3.fromRGB(10, 10, 14),
+		})
+	end
+	activeBtn = nil
+	activeId = nil
+end
+
+local function stopEmote(fadeOverride: number?)
+	local fade = math.max(0, tonumber(fadeOverride) or cfg.fadeOut or 0.12)
+	clearMoveListeners()
+	if enforceConn then
+		enforceConn:Disconnect()
+		enforceConn = nil
+	end
+	if activeEmoteConn then
+		activeEmoteConn:Disconnect()
+		activeEmoteConn = nil
+	end
+	if activeTrack then
+		local t = activeTrack
+		activeTrack = nil
+		pcall(function()
+			if t.IsPlaying then t:Stop(fade) end
+			task.delay(fade + 0.05, function()
+				pcall(function() t:Destroy() end)
+			end)
+		end)
+	end
+	resetActiveBtn()
+end
+
+local function getPriority()
+	return cfg.highPriority and Enum.AnimationPriority.Action4 or Enum.AnimationPriority.Action
+end
+
+local function stopOtherTracks(animator, keepTrack)
+	if not animator then return end
+	pcall(function()
+		for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+			if t ~= keepTrack and t.IsPlaying then
+				t:Stop(math.max(0, cfg.fadeOut))
+			end
+		end
+	end)
+end
+
+local function bindMovementStop(hum)
+	clearMoveListeners()
+	if not cfg.stopOnMove or not hum then return end
+
+	local function trigger()
+		if cfg.stopOnMove and activeTrack then
+			stopEmote(cfg.fadeOut)
+		end
+	end
+
+	table.insert(moveConns, hum.Jumping:Connect(function(active)
+		if active then trigger() end
+	end))
+	table.insert(moveConns, hum.Seated:Connect(function(active)
+		if active then trigger() end
+	end))
+	table.insert(moveConns, hum.Running:Connect(function(speed)
+		if speed > 0.2 then trigger() end
+	end))
+	table.insert(moveConns, hum.StateChanged:Connect(function(_, newState)
+		if newState == Enum.HumanoidStateType.Jumping
+			or newState == Enum.HumanoidStateType.Freefall
+			or newState == Enum.HumanoidStateType.Seated
+			or newState == Enum.HumanoidStateType.Climbing
+			or newState == Enum.HumanoidStateType.Swimming then
+			trigger()
+		end
+	end))
+end
+
+local function applyConfigToTrack()
+	local hum, animator = getAnimator()
+	if cfg.stopOnMove and hum then
+		bindMovementStop(hum)
+	else
+		clearMoveListeners()
+	end
+
+	local effSpeed = getEffectiveSpeed()
+	if activeTrack then
+		pcall(function()
+			if not activeTrack.IsPlaying and cfg.freezePose then
+				activeTrack:Play(0.01, math.max(0.01, cfg.weight), 0)
+			end
+			activeTrack.Looped = cfg.loopEmote
+			activeTrack.Priority = getPriority()
+			activeTrack:AdjustWeight(math.max(0.01, cfg.weight), 0.05)
+			activeTrack:AdjustSpeed(effSpeed)
+		end)
+	end
+
+	if cfg.stopOthers and animator then
+		stopOtherTracks(animator, activeTrack)
+	end
+end
+
+local function startEnforcer(track, hum)
+	if enforceConn then
+		enforceConn:Disconnect()
+		enforceConn = nil
+	end
+	bindMovementStop(hum)
+
+	enforceConn = RunService.Heartbeat:Connect(function()
+		if not track or not track.Parent or track ~= activeTrack then
+			if enforceConn then enforceConn:Disconnect() enforceConn = nil end
+			return
+		end
+		if not track.IsPlaying then
+			if cfg.loopEmote then
+				pcall(function()
+					track.Looped = true
+					track.Priority = getPriority()
+					track:Play(math.max(0, cfg.fadeIn), math.max(0.01, cfg.weight), getEffectiveSpeed())
+				end)
+			else
+				resetActiveBtn()
+				return
+			end
+		end
+		pcall(function()
+			track.Looped = cfg.loopEmote
+			track.Priority = getPriority()
+			local effSpeed = getEffectiveSpeed()
+			if math.abs(track.Speed - effSpeed) > 0.01 then
+				track:AdjustSpeed(effSpeed)
+			end
+			if syncTimeSlider and not isDraggingSlider then
+				local len = track.Length
+				syncTimeSlider(track.TimePosition, (len and len > 0) and len or 5.0)
+			end
+		end)
+	end)
+end
+
+local function extractAnimation(assetId: number)
+	if type(game.GetObjects) == "function" then
+		local ok, objs = pcall(function()
+			return game:GetObjects("rbxassetid://" .. tostring(assetId))
+		end)
+		if ok and type(objs) == "table" then
+			for _, obj in ipairs(objs) do
+				if typeof(obj) == "Instance" then
+					if obj:IsA("Animation") and obj.AnimationId ~= "" then
+						return obj
+					end
+					local found = obj:FindFirstChildWhichIsA("Animation", true)
+					if found and found.AnimationId ~= "" then
+						return found
+					end
+				end
+			end
+		end
+	end
+	local anim = Instance.new("Animation")
+	anim.AnimationId = "rbxassetid://" .. tostring(assetId)
+	return anim
+end
+
+local function toggleEmote(assetId: number, btn: TextButton, emoteName: string?, emotePrice: string?)
+	if activeId == assetId then
+		stopEmote(cfg.fadeOut)
+		return
+	end
+	stopEmote(cfg.fadeOut)
+
+	local hum, animator = getAnimator()
+	if not hum or not animator then return end
+
+	if recordHistory then
+		recordHistory(assetId, emoteName, emotePrice)
+	end
+
+	if cfg.stopOthers then
+		stopOtherTracks(animator, nil)
+	end
+
+	btn.Text = "Detener"
+	styleBlackButton(btn, {
+		textColor = Color3.fromRGB(255, 130, 145),
+		tint = Color3.fromRGB(24, 10, 14),
+	})
+	activeId = assetId
+	activeBtn = btn
+
+	task.spawn(function()
+		local anim = extractAnimation(assetId)
+		local ok, track = pcall(function()
+			return animator:LoadAnimation(anim)
+		end)
+		if ok and track and activeId == assetId then
+			track.Priority = getPriority()
+			track.Looped = cfg.loopEmote
+			track:Play(math.max(0, cfg.fadeIn), math.max(0.01, cfg.weight), getEffectiveSpeed())
+			if cfg.timePos > 0 then
+				pcall(function()
+					local len = track.Length
+					track.TimePosition = (len and len > 0) and math.clamp(cfg.timePos, 0, math.max(0, len - 0.01)) or cfg.timePos
+				end)
+			end
+			if cfg.stopOthers then
+				stopOtherTracks(animator, track)
+			end
+			activeTrack = track
+			startEnforcer(track, hum)
+			activeEmoteConn = track.Stopped:Connect(function()
+				if activeTrack == track and not cfg.loopEmote then
+					resetActiveBtn()
+				end
+			end)
+			return
+		end
+		resetActiveBtn()
+	end)
+end
+
+-- Arrastre limpio (separa arrastre de toque y evita abrir por accidente al soltar)
+local function makeDraggable(frame: GuiObject, handle: GuiObject?, onTap: (() -> ())?)
+	handle = handle or frame
+	local activeInput: InputObject? = nil
+	local dragging = false
+	local moved = false
+	local startInputPos = Vector3.zero
+	local startFramePos = frame.Position
+	local dragCooldownUntil = 0
+
+	handle.InputBegan:Connect(function(input: InputObject)
+		if isDraggingSlider then return end
+		if activeInput ~= nil then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activeInput = input
+			dragging = true
+			moved = false
+			startInputPos = input.Position
+			startFramePos = frame.Position
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input: InputObject)
+		if not dragging or input ~= activeInput or isDraggingSlider then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			local delta = input.Position - startInputPos
+			if delta.Magnitude > 8 then
+				moved = true
+			end
+			if moved then
+				frame.Position = UDim2.new(
+					startFramePos.X.Scale,
+					startFramePos.X.Offset + delta.X,
+					startFramePos.Y.Scale,
+					startFramePos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end)
+
+	local function finishInput(input: InputObject)
+		if input ~= activeInput then return end
+		local wasMoved = moved
+		activeInput = nil
+		dragging = false
+		moved = false
+		if wasMoved then
+			dragCooldownUntil = os.clock() + 0.18
+			return
+		end
+		if onTap and os.clock() >= dragCooldownUntil then
+			onTap()
+		end
+	end
+
+	handle.InputEnded:Connect(finishInput)
+	UserInputService.InputEnded:Connect(finishInput)
+end
+
+-- Arrastre acoplado: mover cualquiera de los dos mueve ambos juntos
+local function makeLinkedDraggable(primaryFrame: GuiObject, secondaryFrame: GuiObject, handle: GuiObject)
+	local activeInput: InputObject? = nil
+	local dragging = false
+	local startInputPos = Vector3.zero
+	local startPrimaryPos = primaryFrame.Position
+	local startSecondaryPos = secondaryFrame.Position
+
+	handle.InputBegan:Connect(function(input: InputObject)
+		if isDraggingSlider then return end
+		if activeInput ~= nil then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activeInput = input
+			dragging = true
+			startInputPos = input.Position
+			startPrimaryPos = primaryFrame.Position
+			startSecondaryPos = secondaryFrame.Position
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input: InputObject)
+		if not dragging or input ~= activeInput or isDraggingSlider then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			local delta = input.Position - startInputPos
+			primaryFrame.Position = UDim2.new(
+				startPrimaryPos.X.Scale,
+				startPrimaryPos.X.Offset + delta.X,
+				startPrimaryPos.Y.Scale,
+				startPrimaryPos.Y.Offset + delta.Y
+			)
+			secondaryFrame.Position = UDim2.new(
+				startSecondaryPos.X.Scale,
+				startSecondaryPos.X.Offset + delta.X,
+				startSecondaryPos.Y.Scale,
+				startSecondaryPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+
+	local function finishInput(input: InputObject)
+		if input ~= activeInput then return end
+		activeInput = nil
+		dragging = false
+	end
+
+	handle.InputEnded:Connect(finishInput)
+	UserInputService.InputEnded:Connect(finishInput)
+end
+
+-- Ventana principal: Nova Emotes (oculta al inicio mientras corre la intro)
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "NovaEmotesFrame"
+mainFrame.Size = UDim2.new(0, MAIN_W, 0, PANEL_H)
+mainFrame.Position = UDim2.new(0.5, -(MAIN_W + CFG_W + GAP_W) / 2, 0.5, -PANEL_H / 2)
+mainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+mainFrame.BackgroundTransparency = 0.08
+mainFrame.Visible = false
+mainFrame.ZIndex = 10
+mainFrame.Parent = screenGui
+applyDualWhiteOrbitBorder(mainFrame, 1.65, UDim.new(0, 13))
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 35)
+topBar.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+topBar.BorderSizePixel = 0
+topBar.ZIndex = 12
+topBar.Parent = mainFrame
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 13)
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -242, 1, 0)
+titleLbl.Position = UDim2.new(0, 9, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "Nova Emotes"
+titleLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 11.2
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+titleLbl.ZIndex = 13
+titleLbl.Parent = topBar
+
+local savedBtn = Instance.new("TextButton")
+savedBtn.Size = UDim2.new(0, 114, 0, 22)
+savedBtn.Position = UDim2.new(1, -234, 0.5, -11)
+savedBtn.Text = "Emotes Guardados"
+savedBtn.Font = Enum.Font.GothamBold
+savedBtn.TextSize = 8.6
+savedBtn.TextTruncate = Enum.TextTruncate.AtEnd
+savedBtn.ZIndex = 14
+savedBtn.Parent = topBar
+styleBlackButton(savedBtn, { cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+
+local historyBtn = Instance.new("TextButton")
+historyBtn.Size = UDim2.new(0, 80, 0, 22)
+historyBtn.Position = UDim2.new(1, -116, 0.5, -11)
+historyBtn.Text = "Historial"
+historyBtn.Font = Enum.Font.GothamBold
+historyBtn.TextSize = 8.6
+historyBtn.TextTruncate = Enum.TextTruncate.AtEnd
+historyBtn.ZIndex = 14
+historyBtn.Parent = topBar
+styleBlackButton(historyBtn, { cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 27, 0, 22)
+closeBtn.Position = UDim2.new(1, -32, 0.5, -11)
+closeBtn.Text = "X"
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 11.2
+closeBtn.ZIndex = 14
+closeBtn.Parent = topBar
+styleBlackButton(closeBtn, {
+	textColor = Color3.fromRGB(255, 130, 145),
+	cornerRadius = UDim.new(0, 6.5),
+	thickness = 1.2,
+})
+
+-- Panel lateral derecho: Configuraciones (oculto al inicio mientras corre la intro)
+local cfgFrame = Instance.new("Frame")
+cfgFrame.Name = "ConfiguracionesPanel"
+cfgFrame.Size = UDim2.new(0, CFG_W, 0, PANEL_H)
+cfgFrame.Position = UDim2.new(0.5, (MAIN_W - CFG_W) / 2 + GAP_W, 0.5, -PANEL_H / 2)
+cfgFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+cfgFrame.BackgroundTransparency = 0.08
+cfgFrame.Visible = false
+cfgFrame.ZIndex = 10
+cfgFrame.Parent = screenGui
+applyDualWhiteOrbitBorder(cfgFrame, 1.65, UDim.new(0, 13))
+
+local cfgTitle = Instance.new("TextButton")
+cfgTitle.Size = UDim2.new(1, -12, 0, 31)
+cfgTitle.Position = UDim2.new(0, 6, 0, 3)
+cfgTitle.BackgroundTransparency = 1
+cfgTitle.Text = "Configuraciones"
+cfgTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+cfgTitle.Font = Enum.Font.GothamBold
+cfgTitle.TextSize = 12
+cfgTitle.AutoButtonColor = false
+cfgTitle.ZIndex = 12
+cfgTitle.Parent = cfgFrame
+
+local cfgScroll = Instance.new("ScrollingFrame")
+cfgScroll.Size = UDim2.new(1, -12, 1, -41)
+cfgScroll.Position = UDim2.new(0, 6, 0, 36)
+cfgScroll.BackgroundTransparency = 1
+cfgScroll.ScrollBarThickness = 3
+cfgScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+cfgScroll.ZIndex = 12
+cfgScroll.Parent = cfgFrame
+
+local cfgList = Instance.new("UIListLayout")
+cfgList.SortOrder = Enum.SortOrder.LayoutOrder
+cfgList.Padding = UDim.new(0, 5.5)
+cfgList.Parent = cfgScroll
+
+cfgList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	cfgScroll.CanvasSize = UDim2.new(0, 0, 0, cfgList.AbsoluteContentSize.Y + 9)
+end)
+
+local TXT_ON = Color3.fromRGB(130, 245, 175)
+local TXT_OFF = Color3.fromRGB(195, 200, 218)
+local TXT_WARN = Color3.fromRGB(255, 130, 145)
+local TXT_FROST = Color3.fromRGB(135, 220, 255)
+
+local function addToggle(order, key, labelText, initial, onChange, labels)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 38)
+	row.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+	row.LayoutOrder = order
+	row.ZIndex = 13
+	row.Parent = cfgScroll
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7.5)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -8, 0, 14)
+	lbl.Position = UDim2.new(0, 4, 0, 2)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(235, 238, 250)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 8.8
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.ZIndex = 14
+	lbl.Parent = row
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -8, 0, 17)
+	btn.Position = UDim2.new(0, 4, 0, 18)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 9.4
+	btn.ZIndex = 14
+	btn.Parent = row
+
+	local onTxt = (labels and labels.onText) or "Activado"
+	local offTxt = (labels and labels.offText) or "Desactivado"
+	local onCol = (labels and labels.onTextColor) or TXT_ON
+	local offCol = (labels and labels.offTextColor) or TXT_OFF
+
+	local state = initial
+	local function paint()
+		btn.Text = state and onTxt or offTxt
+		styleBlackButton(btn, {
+			textColor = state and onCol or offCol,
+			tint = state and Color3.fromRGB(14, 22, 18) or Color3.fromRGB(10, 10, 14),
+			cornerRadius = UDim.new(0, 5.5),
+			thickness = 1.15,
+		})
+	end
+	paint()
+
+	btn.MouseButton1Click:Connect(function()
+		state = not state
+		paint()
+		onChange(state)
+	end)
+
+	toggleSetters[key] = function(newState: boolean)
+		state = newState
+		paint()
+	end
+end
+
+local function addSlider(order, key, labelText, minV, maxV, decimals, initial, onChange, allowAboveMaxBox)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 45)
+	row.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+	row.LayoutOrder = order
+	row.ZIndex = 13
+	row.Parent = cfgScroll
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7.5)
+
+	local fmt = "%." .. tostring(decimals) .. "f"
+	local mult = 10 ^ decimals
+	local val = math.clamp(initial, minV, maxV)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -54, 0, 16)
+	lbl.Position = UDim2.new(0, 4, 0, 2)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = string.format("%s: " .. fmt, labelText, val)
+	lbl.TextColor3 = Color3.fromRGB(235, 238, 250)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 8.8
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.ZIndex = 14
+	lbl.Parent = row
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0, 43, 0, 16)
+	box.Position = UDim2.new(1, -47, 0, 2)
+	box.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+	box.Text = string.format(fmt, val)
+	box.TextColor3 = Color3.fromRGB(115, 215, 145)
+	box.PlaceholderText = fmt
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 8.8
+	box.ClearTextOnFocus = false
+	box.ZIndex = 15
+	box.Parent = row
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4.5)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.new(1, -11, 0, 7.5)
+	track.Position = UDim2.new(0, 5.5, 0, 27.5)
+	track.BackgroundColor3 = Color3.fromRGB(38, 40, 54)
+	track.BorderSizePixel = 0
+	track.ZIndex = 14
+	track.Parent = row
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new(0, 0, 1, 0)
+	fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 15
+	fill.Parent = track
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local function setVal(newV, fire, upperOverride)
+		local upper = upperOverride or maxV
+		val = math.clamp(math.floor(newV * mult + 0.5) / mult, minV, upper)
+		local ratio = math.clamp((val - minV) / math.max(0.0001, maxV - minV), 0, 1)
+		fill.Size = UDim2.new(ratio, 0, 1, 0)
+		lbl.Text = string.format("%s: " .. fmt, labelText, val)
+		if not box:IsFocused() then
+			box.Text = string.format(fmt, val)
+		end
+		if fire then onChange(val) end
+	end
+	setVal(val, false)
+
+	local dragging = false
+	local function fromX(x)
+		local ratio = math.clamp((x - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+		setVal(minV + ratio * (maxV - minV), true)
+	end
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			isDraggingSlider = true
+			fromX(input.Position.X)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			fromX(input.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if dragging then dragging = false; isDraggingSlider = false end
+		end
+	end)
+
+	box.FocusLost:Connect(function()
+		local cleaned = string.gsub(box.Text, ",", ".")
+		local parsed = tonumber(cleaned)
+		if parsed then
+			local upper = allowAboveMaxBox and math.max(maxV, parsed) or maxV
+			setVal(parsed, true, upper)
+			box.Text = string.format(fmt, val)
+		else
+			box.Text = string.format(fmt, val)
+		end
+	end)
+
+	sliderSetters[key] = function(newV: number)
+		setVal(newV, false)
+	end
+
+	return function(posSec, totalLen)
+		local effMax = math.max(0.01, totalLen or maxV)
+		val = math.clamp(posSec, 0, effMax)
+		fill.Size = UDim2.new(math.clamp(val / effMax, 0, 1), 0, 1, 0)
+		lbl.Text = string.format("%s: " .. fmt, labelText, val)
+		if not box:IsFocused() then
+			box.Text = string.format(fmt, val)
+		end
+	end
+end
+
+addToggle(1, "stopOnMove", "Detener Emote al moverse", cfg.stopOnMove, function(v)
+	cfg.stopOnMove = v
+	applyConfigToTrack()
+end)
+
+addToggle(2, "loopEmote", "En Bucle", cfg.loopEmote, function(v)
+	cfg.loopEmote = v
+	applyConfigToTrack()
+end)
+
+addToggle(3, "freezePose", "Congelar Emote", cfg.freezePose, function(v)
+	cfg.freezePose = v
+	applyConfigToTrack()
+end, {
+	onText = "Descongelar",
+	offText = "Congelar",
+	onTextColor = TXT_WARN,
+	offTextColor = TXT_FROST,
+})
+
+addSlider(4, "speed", "Velocidad", 0.1, 10.0, 1, cfg.speed, function(v)
+	cfg.speed = v
+	applyConfigToTrack()
+end, false)
+
+syncTimeSlider = addSlider(5, "timePos", "Posición de tiempo", 0.0, 5.0, 2, cfg.timePos, function(v)
+	cfg.timePos = v
+	if activeTrack then
+		pcall(function()
+			local len = activeTrack.Length
+			activeTrack.TimePosition = (len and len > 0) and math.clamp(v, 0, math.max(0, len - 0.01)) or v
+		end)
+	end
+end, true)
+
+addSlider(6, "weight", "Peso", 0.0, 1.0, 2, cfg.weight, function(v)
+	cfg.weight = v
+	applyConfigToTrack()
+end, false)
+
+addSlider(7, "fadeIn", "Fundido de entrada", 0.0, 2.0, 2, cfg.fadeIn, function(v)
+	cfg.fadeIn = v
+end, true)
+
+addSlider(8, "fadeOut", "Fundido de salida", 0.0, 2.0, 2, cfg.fadeOut, function(v)
+	cfg.fadeOut = v
+end, true)
+
+addToggle(9, "stopOthers", "Detener otras animaciones", cfg.stopOthers, function(v)
+	cfg.stopOthers = v
+	if v and activeTrack then
+		local _, animator = getAnimator()
+		stopOtherTracks(animator, activeTrack)
+	end
+end)
+
+addToggle(10, "highPriority", "Alta prioridad", cfg.highPriority, function(v)
+	cfg.highPriority = v
+	applyConfigToTrack()
+end)
+
+local resetCfgBtn = Instance.new("TextButton")
+resetCfgBtn.Size = UDim2.new(1, -4, 0, 30)
+resetCfgBtn.Text = "Regresar Configuraciones"
+resetCfgBtn.Font = Enum.Font.GothamBold
+resetCfgBtn.TextSize = 9.4
+resetCfgBtn.LayoutOrder = 11
+resetCfgBtn.ZIndex = 14
+resetCfgBtn.Parent = cfgScroll
+styleBlackButton(resetCfgBtn, {
+	textColor = TXT_WARN,
+	tint = Color3.fromRGB(24, 10, 14),
+	cornerRadius = UDim.new(0, 7.5),
+	thickness = 1.25,
+})
+
+local function syncConfigUI()
+	for k, fn in pairs(toggleSetters) do
+		if cfg[k] ~= nil then fn(cfg[k]) end
+	end
+	for k, fn in pairs(sliderSetters) do
+		if cfg[k] ~= nil then fn(cfg[k]) end
+	end
+end
+
+resetCfgBtn.MouseButton1Click:Connect(function()
+	for k, v in pairs(DEFAULT_CFG) do
+		cfg[k] = v
+	end
+	syncConfigUI()
+	applyConfigToTrack()
+	if activeTrack then
+		pcall(function()
+			activeTrack.TimePosition = cfg.timePos
+		end)
+	end
+end)
+
+-- Buscador
+local searchBox = Instance.new("TextBox")
+searchBox.Size = UDim2.new(1, -14, 0, 28)
+searchBox.Position = UDim2.new(0, 7, 0, 41)
+searchBox.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+searchBox.PlaceholderText = "Buscar emote por nombre o ID..."
+searchBox.PlaceholderColor3 = Color3.fromRGB(145, 150, 170)
+searchBox.Text = ""
+searchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+searchBox.Font = Enum.Font.Gotham
+searchBox.TextSize = 11.2
+searchBox.ClearTextOnFocus = false
+searchBox.ZIndex = 12
+searchBox.Parent = mainFrame
+Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 7.5)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -14, 1, -108)
+scroll.Position = UDim2.new(0, 7, 0, 75)
+scroll.BackgroundTransparency = 1
+scroll.ScrollBarThickness = 3.8
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.ZIndex = 12
+scroll.Parent = mainFrame
+
+local grid = Instance.new("UIGridLayout")
+grid.CellSize = UDim2.new(0, 116, 0, 143)
+grid.CellPadding = UDim2.new(0, 7, 0, 7)
+grid.SortOrder = Enum.SortOrder.LayoutOrder
+grid.Parent = scroll
+
+grid:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	scroll.CanvasSize = UDim2.new(0, 0, 0, grid.AbsoluteContentSize.Y + 11)
+end)
+
+local emptyLbl = Instance.new("TextLabel")
+emptyLbl.Size = UDim2.new(1, -22, 0, 42)
+emptyLbl.Position = UDim2.new(0.5, 0, 0.45, 0)
+emptyLbl.AnchorPoint = Vector2.new(0.5, 0.5)
+emptyLbl.BackgroundTransparency = 1
+emptyLbl.Text = ""
+emptyLbl.TextColor3 = Color3.fromRGB(165, 170, 195)
+emptyLbl.Font = Enum.Font.GothamMedium
+emptyLbl.TextSize = 11.2
+emptyLbl.TextWrapped = true
+emptyLbl.Visible = false
+emptyLbl.ZIndex = 20
+emptyLbl.Parent = scroll
+
+-- Paginación (clic en "Pág X / Y" para ir directo a una página)
+local currentTotalPages = 1
+local page = 1
+
+local pageJumpBtn = Instance.new("TextButton")
+pageJumpBtn.Size = UDim2.new(0.39, 0, 0, 24)
+pageJumpBtn.Position = UDim2.new(0.305, 0, 1, -29.5)
+pageJumpBtn.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
+pageJumpBtn.BackgroundTransparency = 0.25
+pageJumpBtn.Text = "Pág 1 / 1"
+pageJumpBtn.TextColor3 = Color3.fromRGB(210, 215, 235)
+pageJumpBtn.Font = Enum.Font.GothamBold
+pageJumpBtn.TextSize = 10.2
+pageJumpBtn.AutoButtonColor = true
+pageJumpBtn.ZIndex = 13
+pageJumpBtn.Parent = mainFrame
+Instance.new("UICorner", pageJumpBtn).CornerRadius = UDim.new(0, 6.5)
+
+local pageJumpBox = Instance.new("TextBox")
+pageJumpBox.Size = UDim2.new(0.39, 0, 0, 24)
+pageJumpBox.Position = UDim2.new(0.305, 0, 1, -29.5)
+pageJumpBox.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+pageJumpBox.Text = ""
+pageJumpBox.PlaceholderText = "N° pág..."
+pageJumpBox.PlaceholderColor3 = Color3.fromRGB(130, 138, 162)
+pageJumpBox.TextColor3 = Color3.fromRGB(130, 245, 175)
+pageJumpBox.Font = Enum.Font.GothamBold
+pageJumpBox.TextSize = 10.2
+pageJumpBox.ClearTextOnFocus = true
+pageJumpBox.Visible = false
+pageJumpBox.ZIndex = 16
+pageJumpBox.Parent = mainFrame
+applyDualWhiteOrbitBorder(pageJumpBox, 1.25, UDim.new(0, 6.5))
+
+local prevBtn = Instance.new("TextButton")
+prevBtn.Size = UDim2.new(0, 78, 0, 24)
+prevBtn.Position = UDim2.new(0, 7, 1, -29.5)
+prevBtn.Text = "< ATRÁS"
+prevBtn.Font = Enum.Font.GothamBold
+prevBtn.TextSize = 9.4
+prevBtn.ZIndex = 13
+prevBtn.Parent = mainFrame
+styleBlackButton(prevBtn, { cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+
+local nextBtn = Instance.new("TextButton")
+nextBtn.Size = UDim2.new(0, 78, 0, 24)
+nextBtn.Position = UDim2.new(1, -85, 1, -29.5)
+nextBtn.Text = "VER MÁS >"
+nextBtn.Font = Enum.Font.GothamBold
+nextBtn.TextSize = 9.4
+nextBtn.ZIndex = 13
+nextBtn.Parent = mainFrame
+styleBlackButton(nextBtn, { cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+
+-- Botón flotante (solo aparece cuando el menú está cerrado)
+local floatBtn = Instance.new("TextButton")
+floatBtn.Size = UDim2.new(0, 50, 0, 50)
+floatBtn.Position = UDim2.new(0, 14, 0.25, 0)
+floatBtn.Text = "NE"
+floatBtn.Font = Enum.Font.GothamBlack
+floatBtn.TextSize = 15.5
+floatBtn.AutoButtonColor = false
+floatBtn.Visible = false
+floatBtn.ZIndex = 50
+floatBtn.Parent = screenGui
+styleBlackButton(floatBtn, {
+	textColor = Color3.fromRGB(255, 255, 255),
+	tint = Color3.fromRGB(12, 12, 16),
+	cornerRadius = UDim.new(1, 0),
+	thickness = 2.0,
+})
+
+local function setHubOpen(open: boolean)
+	mainFrame.Visible = open
+	cfgFrame.Visible = open
+	floatBtn.Visible = not open
+	if not open then
+		pageJumpBox.Visible = false
+		pageJumpBtn.Visible = true
+	end
+end
+
+closeBtn.MouseButton1Click:Connect(function()
+	setHubOpen(false)
+end)
+
+makeLinkedDraggable(mainFrame, cfgFrame, topBar)
+makeLinkedDraggable(cfgFrame, mainFrame, cfgTitle)
+makeDraggable(floatBtn, floatBtn, function()
+	setHubOpen(true)
+end)
+
+-- Pool de tarjetas (20 por página)
+local CARDS_PER_PAGE = 20
+local pool = {}
+local catalog = {}
+
+local function getSlot(i)
+	if pool[i] then return pool[i] end
+	local card = Instance.new("Frame")
+	card.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+	card.BackgroundTransparency = 0.08
+	card.ZIndex = 13
+	card.Parent = scroll
+	applyDualWhiteOrbitBorder(card, 1.15, UDim.new(0, 8.5))
+
+	local thumb = Instance.new("ImageLabel")
+	thumb.Size = UDim2.new(1, -9, 0, 63)
+	thumb.Position = UDim2.new(0, 4.5, 0, 4.5)
+	thumb.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
+	thumb.ScaleType = Enum.ScaleType.Fit
+	thumb.ZIndex = 14
+	thumb.Parent = card
+	Instance.new("UICorner", thumb).CornerRadius = UDim.new(0, 6.5)
+
+	local priceLbl = Instance.new("TextLabel")
+	priceLbl.Size = UDim2.new(0, 57, 0, 15)
+	priceLbl.Position = UDim2.new(0, 3.5, 0, 3.5)
+	priceLbl.BackgroundColor3 = Color3.fromRGB(10, 12, 18)
+	priceLbl.BackgroundTransparency = 0.22
+	priceLbl.Text = "R$ --"
+	priceLbl.TextColor3 = Color3.fromRGB(120, 235, 165)
+	priceLbl.Font = Enum.Font.GothamBold
+	priceLbl.TextSize = 8.5
+	priceLbl.TextXAlignment = Enum.TextXAlignment.Center
+	priceLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	priceLbl.ZIndex = 16
+	priceLbl.Parent = card
+	Instance.new("UICorner", priceLbl).CornerRadius = UDim.new(0, 4.5)
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -7, 0, 30)
+	nameLbl.Position = UDim2.new(0, 3.5, 0, 70)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.TextColor3 = Color3.fromRGB(240, 240, 250)
+	nameLbl.Font = Enum.Font.GothamMedium
+	nameLbl.TextSize = 9.4
+	nameLbl.TextWrapped = true
+	nameLbl.ZIndex = 14
+	nameLbl.Parent = card
+
+	local useBtn = Instance.new("TextButton")
+	useBtn.Size = UDim2.new(0.465, -5.5, 0, 26.5)
+	useBtn.Position = UDim2.new(0, 4.5, 1, -31)
+	useBtn.Text = "Usar"
+	useBtn.Font = Enum.Font.GothamBold
+	useBtn.TextSize = 9.2
+	useBtn.ZIndex = 15
+	useBtn.Parent = card
+	styleBlackButton(useBtn, { cornerRadius = UDim.new(0, 6.5), thickness = 1.15 })
+
+	local saveBtn = Instance.new("TextButton")
+	saveBtn.Size = UDim2.new(0.535, -5.5, 0, 26.5)
+	saveBtn.Position = UDim2.new(0.465, 1, 1, -31)
+	saveBtn.Text = "Guardar"
+	saveBtn.Font = Enum.Font.GothamBold
+	saveBtn.TextSize = 7.8
+	saveBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	saveBtn.ZIndex = 15
+	saveBtn.Parent = card
+	styleBlackButton(saveBtn, { cornerRadius = UDim.new(0, 6.5), thickness = 1.15 })
+
+	local slot = {
+		card = card,
+		thumb = thumb,
+		priceLbl = priceLbl,
+		nameLbl = nameLbl,
+		useBtn = useBtn,
+		saveBtn = saveBtn,
+		id = nil,
+		name = nil,
+		price = nil,
+	}
+	useBtn.MouseButton1Click:Connect(function()
+		if slot.id then toggleEmote(slot.id, useBtn, slot.name, slot.price) end
+	end)
+	saveBtn.MouseButton1Click:Connect(function()
+		if slot.id then toggleSaveEmote(slot.id, slot.name, slot.price) end
+	end)
+	pool[i] = slot
+	return slot
+end
+
+local function updateModeButtons()
+	if viewMode == "history" then
+		historyBtn.Text = "Volver"
+		styleBlackButton(historyBtn, { textColor = TXT_ON, tint = Color3.fromRGB(14, 22, 18), cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+		savedBtn.Text = "Emotes Guardados"
+		styleBlackButton(savedBtn, { textColor = Color3.fromRGB(255, 255, 255), tint = BTN_BG, cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+	elseif viewMode == "saved" then
+		savedBtn.Text = "Volver"
+		styleBlackButton(savedBtn, { textColor = TXT_ON, tint = Color3.fromRGB(14, 22, 18), cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+		historyBtn.Text = "Historial"
+		styleBlackButton(historyBtn, { textColor = Color3.fromRGB(255, 255, 255), tint = BTN_BG, cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+	else
+		historyBtn.Text = "Historial"
+		styleBlackButton(historyBtn, { textColor = Color3.fromRGB(255, 255, 255), tint = BTN_BG, cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+		savedBtn.Text = "Emotes Guardados"
+		styleBlackButton(savedBtn, { textColor = Color3.fromRGB(255, 255, 255), tint = BTN_BG, cornerRadius = UDim.new(0, 6.5), thickness = 1.2 })
+	end
+end
+
+local function updatePaginationButtons(totalPages: number)
+	local canPrev = page > 1
+	local canNext = page < totalPages
+
+	prevBtn.Active = canPrev
+	prevBtn.AutoButtonColor = canPrev
+	styleBlackButton(prevBtn, {
+		textColor = canPrev and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(115, 120, 140),
+		transparency = canPrev and BTN_TRANSPARENCY or 0.45,
+		cornerRadius = UDim.new(0, 6.5),
+		thickness = 1.2,
+	})
+
+	nextBtn.Active = canNext
+	nextBtn.AutoButtonColor = canNext
+	styleBlackButton(nextBtn, {
+		textColor = canNext and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(115, 120, 140),
+		transparency = canNext and BTN_TRANSPARENCY or 0.45,
+		cornerRadius = UDim.new(0, 6.5),
+		thickness = 1.2,
+	})
+end
+
+local function render(list)
+	local total = math.max(1, math.ceil(#list / CARDS_PER_PAGE))
+	currentTotalPages = total
+	page = math.clamp(page, 1, total)
+	pageJumpBtn.Text = string.format("Pág %d / %d", page, total)
+	updatePaginationButtons(total)
+
+	if viewMode == "history" then
+		titleLbl.Text = string.format("Historial (%d)", #list)
+		emptyLbl.Text = "Aún no has usado ningún emote."
+	elseif viewMode == "saved" then
+		titleLbl.Text = string.format("Guardados (%d)", #list)
+		emptyLbl.Text = "No tienes emotes guardados."
+	else
+		titleLbl.Text = string.format("Nova Emotes (%d)", #list)
+		emptyLbl.Text = ""
+	end
+	emptyLbl.Visible = (#list == 0) and (viewMode ~= "catalog")
+
+	local sIdx = (page - 1) * CARDS_PER_PAGE + 1
+	local eIdx = math.min(#list, page * CARDS_PER_PAGE)
+	local shown = 0
+
+	for i = sIdx, eIdx do
+		shown += 1
+		local item = list[i]
+		local slot = getSlot(shown)
+		local pText = item.Price or priceCache[item.Id]
+		if not pText then
+			pText = "R$ --"
+			fetchPriceAsync(item.Id, item)
+		end
+
+		slot.id = item.Id
+		slot.name = item.Name
+		slot.price = pText
+		slot.card.LayoutOrder = shown
+		slot.card.Visible = true
+		slot.thumb.Image = "rbxthumb://type=Asset&id=" .. tostring(item.Id) .. "&w=150&h=150"
+		slot.priceLbl.Text = pText
+		slot.nameLbl.Text = item.Name
+
+		local isAct = (activeId == item.Id)
+		slot.useBtn.Text = isAct and "Detener" or "Usar"
+		styleBlackButton(slot.useBtn, {
+			textColor = isAct and TXT_WARN or Color3.fromRGB(255, 255, 255),
+			tint = isAct and Color3.fromRGB(24, 10, 14) or BTN_BG,
+			cornerRadius = UDim.new(0, 6.5),
+			thickness = 1.15,
+		})
+		if isAct then activeBtn = slot.useBtn end
+
+		local isSaved = isEmoteSaved(item.Id)
+		slot.saveBtn.Text = isSaved and "Dejar de Guardar" or "Guardar"
+		styleBlackButton(slot.saveBtn, {
+			textColor = isSaved and TXT_WARN or TXT_ON,
+			tint = isSaved and Color3.fromRGB(24, 10, 14) or Color3.fromRGB(12, 20, 16),
+			cornerRadius = UDim.new(0, 6.5),
+			thickness = 1.15,
+		})
+	end
+
+	for i = shown + 1, #pool do
+		pool[i].card.Visible = false
+		pool[i].id = nil
+		pool[i].name = nil
+		pool[i].price = nil
+	end
+end
+
+local function getFiltered()
+	local source = catalog
+	if viewMode == "history" then
+		source = history
+	elseif viewMode == "saved" then
+		source = savedEmotes
+	end
+
+	local q = string.lower((string.match(searchBox.Text, "^%s*(.-)%s*$") or ""))
+	if q == "" then return source end
+	local num = tonumber(q)
+	if num then
+		local name = "ID " .. tostring(num)
+		local price = priceCache[num]
+		for _, it in ipairs(source) do
+			if it.Id == num then
+				name = it.Name
+				price = it.Price or price
+				break
+			end
+		end
+		if name == "ID " .. tostring(num) then
+			pcall(function()
+				local info = MarketplaceService:GetProductInfoAsync(num, Enum.InfoType.Asset)
+				if info and info.Name then name = info.Name end
+			end)
+		end
+		local item = { Id = num, Name = name, Price = price }
+		if not item.Price then fetchPriceAsync(num, item) end
+		return { item }
+	end
+	local out = {}
+	for _, it in ipairs(source) do
+		if string.find(string.lower(it.Name), q, 1, true) then
+			table.insert(out, it)
+		end
+	end
+	return out
+end
+
+renderCurrent = function()
+	render(getFiltered())
+end
+
+recordHistory = function(assetId: number, emoteName: string?, emotePrice: string?)
+	local resolvedName = emoteName
+	local resolvedPrice = emotePrice or priceCache[assetId]
+	if not resolvedName or resolvedName == "" then
+		for _, it in ipairs(catalog) do
+			if it.Id == assetId then
+				resolvedName = it.Name
+				resolvedPrice = resolvedPrice or it.Price
+				break
+			end
+		end
+	end
+	if not resolvedName or resolvedName == "" then
+		resolvedName = "Emote " .. tostring(assetId)
+	end
+
+	for i = #history, 1, -1 do
+		if history[i].Id == assetId then
+			table.remove(history, i)
+		end
+	end
+	local entry = { Id = assetId, Name = resolvedName, Price = resolvedPrice }
+	table.insert(history, 1, entry)
+	if not resolvedPrice then
+		fetchPriceAsync(assetId, entry)
+	end
+
+	if viewMode == "history" and renderCurrent then
+		renderCurrent()
+	end
+end
+
+pageJumpBtn.MouseButton1Click:Connect(function()
+	pageJumpBox.Text = tostring(page)
+	pageJumpBtn.Visible = false
+	pageJumpBox.Visible = true
+	pageJumpBox:CaptureFocus()
+end)
+
+pageJumpBox.FocusLost:Connect(function()
+	local raw = string.match(pageJumpBox.Text, "%d+")
+	local targetPage = raw and tonumber(raw) or nil
+	pageJumpBox.Visible = false
+	pageJumpBtn.Visible = true
+	if targetPage then
+		page = math.clamp(math.floor(targetPage), 1, math.max(1, currentTotalPages))
+		renderCurrent()
+	end
+end)
+
+historyBtn.MouseButton1Click:Connect(function()
+	viewMode = (viewMode == "history") and "catalog" or "history"
+	page = 1
+	updateModeButtons()
+	renderCurrent()
+end)
+
+savedBtn.MouseButton1Click:Connect(function()
+	viewMode = (viewMode == "saved") and "catalog" or "saved"
+	page = 1
+	updateModeButtons()
+	renderCurrent()
+end)
+
+prevBtn.MouseButton1Click:Connect(function()
+	if page <= 1 then return end
+	page -= 1
+	renderCurrent()
+end)
+nextBtn.MouseButton1Click:Connect(function()
+	local total = math.max(1, math.ceil(#getFiltered() / CARDS_PER_PAGE))
+	if page >= total then return end
+	page += 1
+	renderCurrent()
+end)
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	page = 1
+	renderCurrent()
+end)
+
+player.CharacterAdded:Connect(function()
+	stopEmote(0)
+end)
+
+renderCurrent()
+
+-- Secuencia de entrada: escritura, espera y borrado con "|"
+local function getUtf8Chars(text: string): { string }
+	local chars = {}
+	for _, code in utf8.codes(text) do
+		table.insert(chars, utf8.char(code))
+	end
+	return chars
+end
+
+local function blinkCursor(baseText: string, duration: number)
+	local elapsed = 0
+	local visible = true
+	local step = 0.32
+	while elapsed < duration do
+		introLabel.Text = visible and (baseText .. "|") or baseText
+		visible = not visible
+		local waitTime = math.min(step, duration - elapsed)
+		task.wait(waitTime)
+		elapsed += waitTime
+	end
+end
+
+local function typeAndEraseMessage(message: string, holdSeconds: number, suffixBlink: string?, suffixDuration: number?)
+	local chars = getUtf8Chars(message)
+	local current = ""
+
+	for _, ch in ipairs(chars) do
+		current ..= ch
+		introLabel.Text = current .. "|"
+		task.wait(0.055)
+	end
+
+	blinkCursor(message, holdSeconds)
+
+	local finalText = message
+	if suffixBlink and suffixBlink ~= "" then
+		finalText = message .. " " .. suffixBlink
+		introLabel.Text = finalText .. "|"
+		blinkCursor(finalText, suffixDuration or 1.4)
+	end
+
+	local finalChars = getUtf8Chars(finalText)
+	for i = #finalChars, 1, -1 do
+		table.remove(finalChars, i)
+		current = table.concat(finalChars)
+		introLabel.Text = current .. "|"
+		task.wait(0.032)
+	end
+
+	introLabel.Text = "|"
+	task.wait(0.22)
+end
+
+task.spawn(function()
+	blinkCursor("", 0.55)
+	typeAndEraseMessage('SCRIPT NUEVO "NOVA EMOTES"', 2.5, nil, nil)
+	typeAndEraseMessage("PRONTO MÁS ACTUALIZACIONES PLEBES", 2.5, nil, nil)
+	typeAndEraseMessage("FELIZ AÑO NUEVO", 1.0, ":)", 1.4)
+	typeAndEraseMessage("PURO MRZ", 2.5, nil, nil)
+
+	local fadeBg = TweenService:Create(introBg, TweenInfo.new(INTRO_FADE_OUT_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		BackgroundTransparency = 1,
+	})
+	local fadeTxt = TweenService:Create(introLabel, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		TextTransparency = 1,
+	})
+	local fadeAudio = TweenService:Create(introSound, TweenInfo.new(INTRO_FADE_OUT_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Volume = 0,
+	})
+
+	fadeBg:Play()
+	fadeTxt:Play()
+	fadeAudio:Play()
+	fadeBg.Completed:Wait()
+
+	pcall(function()
+		fadeAudio:Cancel()
+		introSound:Stop()
+		introSound:Destroy()
+	end)
+	pcall(function() introGui:Destroy() end)
+	setHubOpen(true)
+end)
+
+-- Carga desde AvatarEditorService (hasta 105 páginas en total)
+task.spawn(function()
+	local MAX_TOTAL_PAGES = 105
+	local MAX_PER_SORT = 30
+	local totalPagesLoaded = 0
+	local seen = {}
+
+	local sorts = {}
+	local candidateSorts = {
+		"Relevance",
+		"RecentlyCreated",
+		"PriceHighToLow",
+		"PriceLowToHigh",
+		"Favorited",
+	}
+	for _, name in ipairs(candidateSorts) do
+		local okEnum, enumVal = pcall(function()
+			return Enum.CatalogSortType[name]
+		end)
+		if okEnum and enumVal then
+			table.insert(sorts, enumVal)
+		end
+	end
+
+	for _, sortType in ipairs(sorts) do
+		if totalPagesLoaded >= MAX_TOTAL_PAGES then break end
+		local okP, params = pcall(function()
+			local p = CatalogSearchParams.new()
+			p.AssetTypes = { Enum.AvatarAssetType.EmoteAnimation }
+			p.Limit = 60
+			p.SortType = sortType
+			return p
+		end)
+		if okP and params then
+			local ok, pages = pcall(function()
+				return AvatarEditorService:SearchCatalog(params)
+			end)
+			if ok and pages then
+				local function grab()
+					local okI, items = pcall(function() return pages:GetCurrentPage() end)
+					if not okI or not items then return end
+					for _, it in ipairs(items) do
+						local id = tonumber(it.Id or it.AssetId)
+						if id and not seen[id] then
+							seen[id] = true
+							local rawPrice = nil
+							pcall(function() rawPrice = it.Price end)
+							local formatted = formatRobux(rawPrice)
+							if formatted then
+								priceCache[id] = formatted
+							end
+							table.insert(catalog, {
+								Id = id,
+								Name = it.Name or ("Emote " .. id),
+								Price = formatted,
+							})
+						end
+					end
+					if viewMode == "catalog" and renderCurrent then
+						renderCurrent()
+					end
+				end
+				grab()
+				totalPagesLoaded += 1
+				local pCount = 1
+				while not pages.IsFinished and pCount < MAX_PER_SORT and totalPagesLoaded < MAX_TOTAL_PAGES do
+					if not pcall(function() pages:AdvanceToNextPageAsync() end) then break end
+					pCount += 1
+					totalPagesLoaded += 1
+					grab()
+					task.wait(0.08)
+				end
+			end
+		end
+	end
+end)
